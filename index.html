@@ -20,6 +20,11 @@
         <button class="tab-btn" data-tab="files">日志文件</button>
       </nav>
       <div class="top-actions">
+        <div class="sample-rate-indicator" id="sampleRateIndicator" title="点击设置采样频率">
+          <span class="sample-rate-icon">⏱️</span>
+          <span class="sample-rate-label">采样频率</span>
+          <span class="sample-rate-value" id="sampleRateValue">2秒</span>
+        </div>
         <div class="status-indicator" id="loggingIndicator">
           <span class="status-dot" id="statusDot"></span>
           <span id="statusText">待机中</span>
@@ -154,6 +159,7 @@
             </div>
           </div>
           <div class="history-summary" id="historySummary"></div>
+          <div class="history-density-info" id="historyDensityInfo" style="display:none;"></div>
           <div class="history-chart-container">
             <canvas id="historyChart"></canvas>
           </div>
@@ -214,6 +220,49 @@
           <button class="btn-close" id="btnCloseSettings">×</button>
         </div>
         <div class="modal-body">
+          <div class="settings-section">
+            <h3>⏱️ 采样频率</h3>
+            <div class="setting-item">
+              <div class="preset-buttons">
+                <button class="preset-btn" data-interval="1000">
+                  <span class="preset-name">🚀 高性能</span>
+                  <span class="preset-desc">1秒/次</span>
+                </button>
+                <button class="preset-btn active" data-interval="5000">
+                  <span class="preset-name">⚖️ 平衡</span>
+                  <span class="preset-desc">5秒/次</span>
+                </button>
+                <button class="preset-btn" data-interval="30000">
+                  <span class="preset-name">🌿 节能</span>
+                  <span class="preset-desc">30秒/次</span>
+                </button>
+              </div>
+            </div>
+            <div class="setting-item">
+              <label>自定义采样间隔 (秒)</label>
+              <div class="slider-row">
+                <input type="range" id="sampleInterval" min="1" max="60" step="1" value="2">
+                <span class="threshold-value" id="sampleIntervalValue">2秒</span>
+              </div>
+            </div>
+            <div class="resource-estimate" id="resourceEstimate">
+              <div class="estimate-title">📊 资源占用估算</div>
+              <div class="estimate-row">
+                <span class="estimate-label">预计 CPU 占用</span>
+                <span class="estimate-value" id="estimateCpu">约 2-5%</span>
+              </div>
+              <div class="estimate-row">
+                <span class="estimate-label">数据记录频率</span>
+                <span class="estimate-value" id="estimateFreq">约 30 条/分钟</span>
+              </div>
+              <div class="estimate-row">
+                <span class="estimate-label">每小时磁盘占用</span>
+                <span class="estimate-value" id="estimateDisk">约 0.5-1 MB</span>
+              </div>
+              <div class="estimate-hint">采样越频繁，数据精度越高，但资源占用也会随之增加</div>
+            </div>
+          </div>
+
           <div class="settings-section">
             <h3>告警阈值</h3>
             <div class="setting-item">

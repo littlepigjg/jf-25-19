@@ -85,6 +85,10 @@ class LogManager extends EventEmitter {
 
     this.buffer.push(recordWithMeta);
 
+    if (record.sampleInterval && this.currentSampleIntervals) {
+      this.currentSampleIntervals.push(record.sampleInterval);
+    }
+
     if (this.buffer.length >= this.options.maxBufferedRecords) {
       setImmediate(() => this._flush());
     }
@@ -126,13 +130,17 @@ class LogManager extends EventEmitter {
     this.currentFileSize = 0;
     this.currentRecordCount = 0;
     this.currentFileStartDate = now;
+    this.currentSampleIntervals = [];
 
     const indexEntry = {
       file: fileName,
       startTime: now.toISOString(),
       endTime: now.toISOString(),
       recordCount: 0,
-      size: 0
+      size: 0,
+      sampleInterval: null,
+      minSampleInterval: null,
+      maxSampleInterval: null
     };
     this.fileIndex.push(indexEntry);
 
@@ -202,6 +210,25 @@ class LogManager extends EventEmitter {
         this.fileIndex[lastIndex].endTime = recordsToWrite[recordsToWrite.length - 1]?.timestamp || new Date().toISOString();
         this.fileIndex[lastIndex].recordCount = this.currentRecordCount;
         this.fileIndex[lastIndex].size = this.currentFileSize;
+
+        if (this.currentSampleIntervals && this.currentSampleIntervals.length > 0) {
+          const avgInterval = this.currentSampleIntervals.reduce((a, b) => a + b, 0) / this.currentSampleIntervals.length;
+          const minInterval = Math.min(...this.currentSampleIntervals);
+          const maxInterval = Math.max(...this.currentSampleIntervals);
+          
+          if (this.fileIndex[lastIndex].sampleInterval === null) {
+            this.fileIndex[lastIndex].sampleInterval = avgInterval;
+            this.fileIndex[lastIndex].minSampleInterval = minInterval;
+            this.fileIndex[lastIndex].maxSampleInterval = maxInterval;
+          } else {
+            const existingCount = this.fileIndex[lastIndex].recordCount - recordsToWrite.length;
+            const totalCount = this.fileIndex[lastIndex].recordCount;
+            this.fileIndex[lastIndex].sampleInterval = 
+              (this.fileIndex[lastIndex].sampleInterval * existingCount + avgInterval * recordsToWrite.length) / totalCount;
+            this.fileIndex[lastIndex].minSampleInterval = Math.min(this.fileIndex[lastIndex].minSampleInterval, minInterval);
+            this.fileIndex[lastIndex].maxSampleInterval = Math.max(this.fileIndex[lastIndex].maxSampleInterval, maxInterval);
+          }
+        }
       }
 
       this.emit('flushed', { 
@@ -259,6 +286,7 @@ class LogManager extends EventEmitter {
       let firstRecord = null;
       let lastRecord = null;
       let count = 0;
+      const sampleIntervals = [];
 
       try {
         const stream = fs.createReadStream(filePath, { encoding: this.options.encoding });
@@ -276,6 +304,9 @@ class LogManager extends EventEmitter {
                 const record = JSON.parse(line);
                 if (!firstRecord) firstRecord = record;
                 lastRecord = record;
+                if (record.sampleInterval) {
+                  sampleIntervals.push(record.sampleInterval);
+                }
               } catch {}
             }
           }
@@ -283,13 +314,23 @@ class LogManager extends EventEmitter {
       } catch {}
 
       if (count > 0) {
-        this.fileIndex.push({
+        const indexEntry = {
           file,
           startTime: firstRecord?.timestamp || stats.birthtime.toISOString(),
           endTime: lastRecord?.timestamp || stats.mtime.toISOString(),
           recordCount: count,
           size: stats.size
-        });
+        };
+        if (sampleIntervals.length > 0) {
+          indexEntry.sampleInterval = sampleIntervals.reduce((a, b) => a + b, 0) / sampleIntervals.length;
+          indexEntry.minSampleInterval = Math.min(...sampleIntervals);
+          indexEntry.maxSampleInterval = Math.max(...sampleIntervals);
+        } else {
+          indexEntry.sampleInterval = null;
+          indexEntry.minSampleInterval = null;
+          indexEntry.maxSampleInterval = null;
+        }
+        this.fileIndex.push(indexEntry);
       } else {
         try {
           fs.unlinkSync(filePath);
@@ -321,9 +362,14 @@ class LogManager extends EventEmitter {
     const matchingFiles = this._findMatchingFiles(startTime, endTime);
     const results = [];
     let skipped = 0;
+    const sampleIntervals = [];
 
     for (const indexEntry of matchingFiles) {
       if (results.length >= limit) break;
+
+      if (indexEntry.sampleInterval) {
+        sampleIntervals.push(indexEntry.sampleInterval);
+      }
 
       const filePath = path.join(this.options.logDir, indexEntry.file);
       const records = await this._readFileRecords(filePath, {
@@ -338,10 +384,20 @@ class LogManager extends EventEmitter {
       results.push(...records.data);
     }
 
+    let densityInfo = null;
+    if (sampleIntervals.length > 0) {
+      const avgInterval = sampleIntervals.reduce((a, b) => a + b, 0) / sampleIntervals.length;
+      densityInfo = {
+        avgSampleInterval: avgInterval,
+        recordsPerMinute: Math.round(60000 / avgInterval)
+      };
+    }
+
     return {
       data: results,
       total: this._estimateTotalCount(matchingFiles, startTime, endTime),
-      hasMore: results.length >= limit
+      hasMore: results.length >= limit,
+      density: densityInfo
     };
   }
 

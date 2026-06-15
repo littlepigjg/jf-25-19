@@ -5,6 +5,7 @@ const LogManager = require('./log-manager');
 
 let mainWindow;
 let monitoringInterval = null;
+let sampleIntervalMs = 2000;
 let alertThresholds = {
   cpu: 80,
   memory: 80,
@@ -65,6 +66,7 @@ function startMonitoring() {
   monitoringInterval = setInterval(async () => {
     try {
       const data = await collectSystemData();
+      data.sampleInterval = sampleIntervalMs;
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('system-data', data);
       }
@@ -76,13 +78,30 @@ function startMonitoring() {
     } catch (err) {
       console.error('数据采集错误:', err);
     }
-  }, 2000);
+  }, sampleIntervalMs);
 }
 
 function stopMonitoring() {
   if (monitoringInterval) {
     clearInterval(monitoringInterval);
     monitoringInterval = null;
+  }
+}
+
+function updateSampleInterval(newIntervalMs) {
+  if (newIntervalMs < 1000 || newIntervalMs > 60000) {
+    throw new Error('采样间隔必须在1秒到60秒之间');
+  }
+  sampleIntervalMs = newIntervalMs;
+  
+  if (monitoringInterval) {
+    clearInterval(monitoringInterval);
+    monitoringInterval = null;
+    startMonitoring();
+  }
+  
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('sample-interval-updated', sampleIntervalMs);
   }
 }
 
@@ -289,11 +308,31 @@ ipcMain.on('update-thresholds', (event, thresholds) => {
   if (thresholds.maxFileSize) {
     maxFileSize = thresholds.maxFileSize;
   }
-  event.reply('thresholds-updated', { ...alertThresholds, splitStrategy, maxFileSize });
+  if (thresholds.sampleIntervalMs) {
+    try {
+      updateSampleInterval(thresholds.sampleIntervalMs);
+    } catch (err) {
+      console.error('更新采样间隔失败:', err.message);
+    }
+  }
+  event.reply('thresholds-updated', { ...alertThresholds, splitStrategy, maxFileSize, sampleIntervalMs });
 });
 
 ipcMain.on('get-thresholds', (event) => {
-  event.reply('thresholds-data', { ...alertThresholds, splitStrategy, maxFileSize });
+  event.reply('thresholds-data', { ...alertThresholds, splitStrategy, maxFileSize, sampleIntervalMs });
+});
+
+ipcMain.on('set-sample-interval', (event, ms) => {
+  try {
+    updateSampleInterval(ms);
+    event.reply('sample-interval-updated', sampleIntervalMs);
+  } catch (err) {
+    event.reply('sample-interval-error', { error: err.message });
+  }
+});
+
+ipcMain.on('get-sample-interval', (event) => {
+  event.reply('sample-interval-data', sampleIntervalMs);
 });
 
 ipcMain.on('export-report', async (event, options = {}) => {

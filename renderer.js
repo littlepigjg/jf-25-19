@@ -24,6 +24,7 @@ document.addEventListener('DOMContentLoaded', () => {
   ipcRenderer.send('get-thresholds');
   ipcRenderer.send('get-logging-status');
   ipcRenderer.send('get-alert-history');
+  ipcRenderer.send('get-sample-interval');
   setDefaultDates();
 });
 
@@ -229,6 +230,29 @@ function bindEvents() {
     openSettings();
   });
 
+  document.getElementById('sampleRateIndicator').addEventListener('click', () => {
+    openSettings();
+  });
+
+  document.querySelectorAll('.preset-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.preset-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      const intervalMs = parseInt(btn.dataset.interval);
+      const intervalSec = intervalMs / 1000;
+      document.getElementById('sampleInterval').value = intervalSec;
+      document.getElementById('sampleIntervalValue').textContent = intervalSec + '秒';
+      updateResourceEstimate(intervalSec);
+    });
+  });
+
+  document.getElementById('sampleInterval').addEventListener('input', (e) => {
+    const sec = parseInt(e.target.value);
+    document.getElementById('sampleIntervalValue').textContent = sec + '秒';
+    updateResourceEstimate(sec);
+    updatePresetActiveState(sec * 1000);
+  });
+
   document.getElementById('btnCloseSettings').addEventListener('click', closeSettings);
   document.getElementById('btnCancelSettings').addEventListener('click', closeSettings);
   document.getElementById('btnSaveSettings').addEventListener('click', saveSettings);
@@ -369,6 +393,33 @@ ipcRenderer.on('thresholds-data', (event, thresholds) => {
     document.getElementById('maxFileSize').value = sizeMB;
     document.getElementById('maxFileSizeValue').textContent = sizeMB + ' MB';
   }
+  if (thresholds.sampleIntervalMs) {
+    const sec = thresholds.sampleIntervalMs / 1000;
+    document.getElementById('sampleInterval').value = sec;
+    document.getElementById('sampleIntervalValue').textContent = sec + '秒';
+    document.getElementById('sampleRateValue').textContent = sec + '秒';
+    updatePresetActiveState(thresholds.sampleIntervalMs);
+    updateResourceEstimate(sec);
+  }
+});
+
+ipcRenderer.on('sample-interval-data', (event, ms) => {
+  const sec = ms / 1000;
+  document.getElementById('sampleRateValue').textContent = sec + '秒';
+  document.getElementById('sampleInterval').value = sec;
+  document.getElementById('sampleIntervalValue').textContent = sec + '秒';
+  updatePresetActiveState(ms);
+  updateResourceEstimate(sec);
+});
+
+ipcRenderer.on('sample-interval-updated', (event, ms) => {
+  const sec = ms / 1000;
+  document.getElementById('sampleRateValue').textContent = sec + '秒';
+  showToast('success', `采样频率已更新为 ${sec} 秒/次`);
+});
+
+ipcRenderer.on('sample-interval-error', (event, data) => {
+  showToast('error', `设置采样频率失败: ${data.error}`);
 });
 
 ipcRenderer.on('thresholds-updated', (event, thresholds) => {
@@ -401,6 +452,7 @@ ipcRenderer.on('history-result', (event, result) => {
   
   renderHistoryResult(result.data, historyOffset === 0);
   updateHistorySummary();
+  updateHistoryDensityInfo();
   updateHistoryChart();
   
   document.getElementById('btnLoadMore').disabled = !result.hasMore;
@@ -728,12 +780,14 @@ function closeSettings() {
 }
 
 function saveSettings() {
+  const sampleIntervalSec = parseInt(document.getElementById('sampleInterval').value);
   const thresholds = {
     cpu: parseInt(document.getElementById('cpuThreshold').value),
     memory: parseInt(document.getElementById('memoryThreshold').value),
     disk: parseInt(document.getElementById('diskThreshold').value),
     splitStrategy: document.getElementById('splitStrategy').value,
-    maxFileSize: parseInt(document.getElementById('maxFileSize').value) * 1024 * 1024
+    maxFileSize: parseInt(document.getElementById('maxFileSize').value) * 1024 * 1024,
+    sampleIntervalMs: sampleIntervalSec * 1000
   };
   
   const logIntervalSec = parseInt(document.getElementById('logInterval').value);
@@ -868,4 +922,97 @@ function escapeHtml(text) {
   const div = document.createElement('div');
   div.textContent = text;
   return div.innerHTML;
+}
+
+function updateResourceEstimate(intervalSec) {
+  let cpuEstimate, freqEstimate, diskEstimate;
+  
+  if (intervalSec <= 1) {
+    cpuEstimate = '约 8-15%';
+    freqEstimate = '60 条/分钟';
+    diskEstimate = '约 1.5-3 MB';
+  } else if (intervalSec <= 2) {
+    cpuEstimate = '约 4-8%';
+    freqEstimate = '30 条/分钟';
+    diskEstimate = '约 0.8-1.5 MB';
+  } else if (intervalSec <= 5) {
+    cpuEstimate = '约 2-4%';
+    freqEstimate = '12 条/分钟';
+    diskEstimate = '约 0.3-0.6 MB';
+  } else if (intervalSec <= 10) {
+    cpuEstimate = '约 1-2%';
+    freqEstimate = '6 条/分钟';
+    diskEstimate = '约 0.15-0.3 MB';
+  } else if (intervalSec <= 30) {
+    cpuEstimate = '约 0.5-1%';
+    freqEstimate = '2 条/分钟';
+    diskEstimate = '约 0.05-0.1 MB';
+  } else {
+    cpuEstimate = '约 0.2-0.5%';
+    freqEstimate = '1 条/分钟';
+    diskEstimate = '约 0.03-0.05 MB';
+  }
+
+  document.getElementById('estimateCpu').textContent = cpuEstimate;
+  document.getElementById('estimateFreq').textContent = freqEstimate;
+  document.getElementById('estimateDisk').textContent = diskEstimate;
+}
+
+function updatePresetActiveState(intervalMs) {
+  const presets = [1000, 5000, 30000];
+  const presetButtons = document.querySelectorAll('.preset-btn');
+  let foundMatch = false;
+  presetButtons.forEach(btn => {
+    const btnInterval = parseInt(btn.dataset.interval);
+    if (btnInterval === intervalMs) {
+      btn.classList.add('active');
+      foundMatch = true;
+    } else {
+      btn.classList.remove('active');
+    }
+  });
+  if (!foundMatch) {
+    presetButtons.forEach(btn => btn.classList.remove('active'));
+  }
+}
+
+function updateHistoryDensityInfo() {
+  const densityInfo = document.getElementById('historyDensityInfo');
+  if (historyData.length === 0) {
+    densityInfo.style.display = 'none';
+    return;
+  }
+
+  const intervals = [];
+  for (let i = 1; i < historyData.length; i++) {
+    const t1 = new Date(historyData[i - 1].timestamp).getTime();
+    const t2 = new Date(historyData[i].timestamp).getTime();
+    intervals.push(t2 - t1);
+  }
+
+  if (intervals.length === 0) {
+    densityInfo.style.display = 'none';
+    return;
+  }
+
+  const avgInterval = intervals.reduce((a, b) => a + b, 0) / intervals.length;
+  const uniqueIntervals = [...new Set(intervals.map(v => Math.round(v / 1000) * 1000))].filter(v => v > 0);
+  const minInterval = Math.min(...intervals);
+  const maxInterval = Math.max(...intervals);
+
+  densityInfo.style.display = 'block';
+  densityInfo.innerHTML = `
+    <div class="density-item">
+      <span class="density-label">平均采样间隔</span>
+      <span class="density-value">${(avgInterval / 1000).toFixed(1)} 秒</span>
+    </div>
+    <div class="density-item">
+      <span class="density-label">数据密度</span>
+      <span class="density-value">${Math.round(60000 / avgInterval)} 条/分钟</span>
+    </div>
+    ${uniqueIntervals.length > 1 ? `<div class="density-item">
+      <span class="density-label">采样间隔范围</span>
+      <span class="density-value">${(minInterval / 1000).toFixed(0)} ~ ${(maxInterval / 1000).toFixed(0)} 秒</span>
+    </div>` : ''}
+  `;
 }
